@@ -33,11 +33,12 @@ export const siteConfig = {
   navLinks: [
     { label: "Home", href: "/" },
     { label: "Blog", href: "/blog" },
-    { label: "Campus", href: "/campus" },
     { label: "Resume", href: "/resume" },
     { label: "About", href: "/about" },
   ] as NavItem[],
 
   // Friends (add entries here to display the Friends column in the footer)
-  friends: [] as FriendLink[],
+  friends: [
+    { name: "Leo Luxy", url: "https://www.leoluxy.com/" },
+  ] as FriendLink[],
 } as const;
