@@ -3,6 +3,7 @@ import { Inter, Geist_Mono, Noto_Serif_SC } from "next/font/google";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
+import { BootIntro } from "@/components/BootIntro";
 import { siteConfig } from "@/config/site";
 import "./globals.css";
 
@@ -51,6 +52,21 @@ export const metadata: Metadata = {
   },
 };
 
+const BOOT_INTRO_PRE_PAINT_SCRIPT = `
+(function(){
+  try {
+    if (
+      window.location.pathname === "/" &&
+      !window.location.hash &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches &&
+      window.sessionStorage.getItem("yz-boot-intro-seen") !== "1"
+    ) {
+      document.documentElement.dataset.bootIntro = "pending";
+    }
+  } catch (e) {}
+})();
+`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -62,6 +78,11 @@ export default function RootLayout({
       suppressHydrationWarning
       className={`${inter.variable} ${geistMono.variable} ${notoSerifSC.variable}`}
     >
+      <head>
+        <script
+          dangerouslySetInnerHTML={{ __html: BOOT_INTRO_PRE_PAINT_SCRIPT }}
+        />
+      </head>
       <body className="flex min-h-screen flex-col antialiased selection:bg-[var(--accent)]/15 selection:text-[var(--foreground)]">
         <ThemeProvider
           attribute="class"
@@ -69,9 +90,12 @@ export default function RootLayout({
           enableSystem
           disableTransitionOnChange
         >
-          <Navbar />
-          <main className="flex-1 pt-14">{children}</main>
-          <Footer />
+          <BootIntro />
+          <div data-site-shell="true" className="flex min-h-screen flex-col">
+            <Navbar />
+            <main className="flex-1 pt-14">{children}</main>
+            <Footer />
+          </div>
         </ThemeProvider>
       </body>
     </html>

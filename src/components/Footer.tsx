@@ -1,6 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { siteConfig } from "@/config/site";
+import { ReplayIntroButton } from "./ReplayIntroButton";
 
 export function Footer() {
   const year = new Date().getFullYear();
@@ -104,7 +105,13 @@ export function Footer() {
           <p>
             &copy; {year} {siteConfig.englishName}. All rights reserved.
           </p>
-          <p>Built with Next.js &amp; Tailwind CSS</p>
+          <div className="flex items-center gap-4">
+            <ReplayIntroButton />
+            <span aria-hidden="true" className="text-[var(--border-strong)]">
+              ·
+            </span>
+            <p>Built with Next.js &amp; Tailwind CSS</p>
+          </div>
         </div>
       </div>
     </footer>

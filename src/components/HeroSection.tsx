@@ -1,10 +1,16 @@
 "use client";
 
+import * as React from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { motion, useReducedMotion } from "framer-motion";
 import { ChevronRight, FileText, Mail } from "lucide-react";
 import { GitHubIcon } from "./Icons";
+import {
+  getIntroServerSnapshot,
+  getIntroSnapshot,
+  subscribeIntro,
+} from "@/lib/introStore";
 
 interface HeroSectionProps {
   avatar: string;
@@ -37,6 +43,11 @@ export function HeroSection({
   email,
 }: HeroSectionProps) {
   const shouldReduceMotion = useReducedMotion();
+  const { active: introActive } = React.useSyncExternalStore(
+    subscribeIntro,
+    getIntroSnapshot,
+    getIntroServerSnapshot
+  );
   const characters = Array.from(name);
 
   const springItem = (delay: number) =>
@@ -44,11 +55,17 @@ export function HeroSection({
       ? {}
       : {
           initial: { opacity: 0, y: 24, scale: 0.9 },
-          animate: { opacity: 1, y: 0, scale: 1 },
+          animate: introActive
+            ? { opacity: 0, y: 24, scale: 0.9 }
+            : { opacity: 1, y: 0, scale: 1 },
           transition: {
             ...GENTLE_SPRING,
-            delay,
-            opacity: { duration: 0.55, delay, ease: APPLE_EASE },
+            delay: introActive ? 0 : delay,
+            opacity: {
+              duration: 0.55,
+              delay: introActive ? 0 : delay,
+              ease: APPLE_EASE,
+            },
           },
         };
 
@@ -57,14 +74,22 @@ export function HeroSection({
       {/* Avatar */}
       <motion.div
         initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.85, y: 16 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
+        animate={
+          introActive
+            ? { opacity: 0, scale: 0.85, y: 16 }
+            : { opacity: 1, scale: 1, y: 0 }
+        }
         transition={
           shouldReduceMotion
             ? { duration: 0 }
             : {
                 ...GENTLE_SPRING,
-                delay: 0.05,
-                opacity: { duration: 0.6, delay: 0.05, ease: APPLE_EASE },
+                delay: introActive ? 0 : 0.05,
+                opacity: {
+                  duration: 0.6,
+                  delay: introActive ? 0 : 0.05,
+                  ease: APPLE_EASE,
+                },
               }
         }
         className="mx-auto mb-7 flex justify-center"
@@ -82,8 +107,12 @@ export function HeroSection({
       {overline && (
         <motion.p
           initial={shouldReduceMotion ? false : { opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.7, delay: 0.14, ease: APPLE_EASE }}
+          animate={introActive ? { opacity: 0, y: 10 } : { opacity: 1, y: 0 }}
+          transition={{
+            duration: 0.7,
+            delay: introActive ? 0 : 0.14,
+            ease: APPLE_EASE,
+          }}
           className="mb-4 font-mono text-[12px] tracking-[0.18em] uppercase text-[var(--muted)]"
         >
           {overline}
@@ -103,15 +132,25 @@ export function HeroSection({
                 ? false
                 : { opacity: 0, y: 30, scale: 0.86, filter: "blur(6px)" }
             }
-            animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
+            animate={
+              introActive
+                ? { opacity: 0, y: 30, scale: 0.86, filter: "blur(6px)" }
+                : { opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }
+            }
             transition={
               shouldReduceMotion
                 ? { duration: 0 }
                 : {
                     ...GENTLE_SPRING,
-                    delay: 0.22 + index * 0.18,
-                    opacity: { duration: 0.55, delay: 0.22 + index * 0.18 },
-                    filter: { duration: 0.6, delay: 0.22 + index * 0.18 },
+                    delay: introActive ? 0 : 0.22 + index * 0.18,
+                    opacity: {
+                      duration: 0.55,
+                      delay: introActive ? 0 : 0.22 + index * 0.18,
+                    },
+                    filter: {
+                      duration: 0.6,
+                      delay: introActive ? 0 : 0.22 + index * 0.18,
+                    },
                   }
             }
             className="inline-block"
