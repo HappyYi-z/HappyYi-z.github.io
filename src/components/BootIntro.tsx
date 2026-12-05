@@ -9,28 +9,43 @@ import {
   completeIntro,
   getIntroServerSnapshot,
   getIntroSnapshot,
+  setIntroDocking,
   subscribeIntro,
 } from "@/lib/introStore";
 
 interface AvatarParticle {
-  tx: number;
-  ty: number;
+  /** Normalized offset inside the avatar square in [-0.5, 0.5] */
+  nx: number;
+  ny: number;
   sx: number;
   sy: number;
-  r: number;
+  dotScale: number;
   color: string;
   delay: number;
   phase: number;
 }
 
-const TOTAL_DURATION_MS = 3250;
-const PROGRESS_END_MS = 2950;
-const PARTICLE_START_MS = 1420;
-const PARTICLE_DURATION_MS = 1120;
+interface DockTargets {
+  avatarCx: number;
+  avatarCy: number;
+  avatarDiameter: number;
+  titleDx: number;
+  titleDy: number;
+}
+
+const PARTICLE_START_MS = 1320;
+const PARTICLE_GATHER_MS = 960;
+const DOCK_START_MS = 2360;
+const DOCK_DURATION_MS = 680;
+const TOTAL_DURATION_MS = 3080;
 const SAFETY_TIMEOUT_MS = 6500;
 const APPLE_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
-// Deterministic Lehmer PRNG for repeatable, clean particle dispersion
+// Matches Framer Motion's [0.16, 1, 0.3, 1] curve so avatar & title glide in locked harmony
+function easeOutQuart(t: number): number {
+  return 1 - Math.pow(1 - t, 4);
+}
+
 function createPrng(seed: number) {
   let s = seed % 2147483647;
   if (s <= 0) s += 2147483646;
@@ -40,28 +55,61 @@ function createPrng(seed: number) {
   };
 }
 
+function measureDockTargets(width: number, height: number): DockTargets {
+  const avatarEl = document.querySelector<HTMLElement>("[data-hero-avatar='true']");
+  const titleEl = document.querySelector<HTMLElement>("[data-hero-title='true']");
+
+  let avatarCx = width / 2;
+  let avatarCy = height * 0.36;
+  let avatarDiameter = 92;
+
+  if (avatarEl) {
+    const rect = avatarEl.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      avatarCx = rect.left + rect.width / 2;
+      avatarCy = rect.top + rect.height / 2;
+      avatarDiameter = rect.width;
+    }
+  }
+
+  let titleDx = 0;
+  let titleDy = 0;
+
+  if (titleEl) {
+    const rect = titleEl.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      titleDx = rect.left + rect.width / 2 - width / 2;
+      titleDy = rect.top + rect.height / 2 - height / 2;
+    }
+  }
+
+  return { avatarCx, avatarCy, avatarDiameter, titleDx, titleDy };
+}
+
 function buildAvatarParticles(
   img: HTMLImageElement,
   canvasWidth: number,
   canvasHeight: number
-): { particles: AvatarParticle[]; radius: number; centerX: number; centerY: number } {
+): { particles: AvatarParticle[]; sampleGrid: number; showDiameter: number } {
   const sampleGrid = canvasWidth < 640 ? 38 : 46;
   const offscreen = document.createElement("canvas");
   offscreen.width = sampleGrid;
   offscreen.height = sampleGrid;
   const offCtx = offscreen.getContext("2d", { willReadFrequently: true });
 
-  const avatarDiameter = Math.min(canvasWidth * 0.44, canvasHeight * 0.3, 200);
-  const radius = avatarDiameter / 2;
+  const showDiameter = Math.min(canvasWidth * 0.42, canvasHeight * 0.28, 192);
+  const showRadius = showDiameter / 2;
   const centerX = canvasWidth / 2;
-  const centerY = canvasHeight * 0.4;
+  const centerY = canvasHeight * 0.36;
 
   if (!offCtx) {
-    return { particles: [], radius, centerX, centerY };
+    return { particles: [], sampleGrid, showDiameter };
   }
 
-  // Center-crop image into square
-  const srcSize = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
+  const srcSize = Math.min(
+    img.naturalWidth || img.width,
+    img.naturalHeight || img.height
+  );
   const srcX = ((img.naturalWidth || img.width) - srcSize) / 2;
   const srcY = ((img.naturalHeight || img.height) - srcSize) / 2;
   offCtx.drawImage(img, srcX, srcY, srcSize, srcSize, 0, 0, sampleGrid, sampleGrid);
@@ -69,7 +117,6 @@ function buildAvatarParticles(
   const imageData = offCtx.getImageData(0, 0, sampleGrid, sampleGrid).data;
   const rand = createPrng(29);
   const particles: AvatarParticle[] = [];
-  const step = avatarDiameter / sampleGrid;
   const halfGrid = sampleGrid / 2;
   const maxGridRadius = halfGrid - 0.5;
 
@@ -87,25 +134,23 @@ function buildAvatarParticles(
       const a = imageData[idx + 3];
       if (a < 80) continue;
 
-      const tx = centerX + dx * step;
-      const ty = centerY + dy * step;
+      const nx = dx / sampleGrid;
+      const ny = dy / sampleGrid;
 
-      // Radial explosion scatter around viewport center
-      const angle = Math.atan2(dy, dx) + (rand() - 0.5) * 1.6;
-      const spread = radius * (1.5 + rand() * 2.4);
+      const angle = Math.atan2(dy, dx) + (rand() - 0.5) * 1.5;
+      const spread = showRadius * (1.45 + rand() * 2.2);
       const sx = centerX + Math.cos(angle) * spread;
-      const sy = centerY + Math.sin(angle) * spread * 0.78 - 18;
+      const sy = centerY + Math.sin(angle) * spread * 0.78 - 14;
 
-      const dotRadius = Math.max(1.35, step * 0.44);
       const normalizedDist = dist / maxGridRadius;
-      const delay = normalizedDist * 0.16 + rand() * 0.1;
+      const delay = normalizedDist * 0.14 + rand() * 0.08;
 
       particles.push({
-        tx,
-        ty,
+        nx,
+        ny,
         sx,
         sy,
-        r: dotRadius,
+        dotScale: 0.44,
         color: `rgb(${r}, ${g}, ${b})`,
         delay,
         phase: rand() * Math.PI * 2,
@@ -113,20 +158,36 @@ function buildAvatarParticles(
     }
   }
 
-  return { particles, radius, centerX, centerY };
+  return { particles, sampleGrid, showDiameter };
 }
 
-function BootIntroStage({ onFinish }: { onFinish: () => void }) {
+function BootIntroStage({
+  phase,
+  onDockStart,
+  onFinish,
+}: {
+  phase: "playing" | "docking";
+  onDockStart: () => void;
+  onFinish: (reason: "seamless" | "skipped") => void;
+}) {
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const finishedRef = React.useRef(false);
+  const [titlePose, setTitlePose] = React.useState<{
+    x: number;
+    y: number;
+    scale: number;
+  }>({ x: 0, y: 0, scale: 1.28 });
 
-  const triggerExit = React.useCallback(() => {
-    if (finishedRef.current) return;
-    finishedRef.current = true;
-    onFinish();
-  }, [onFinish]);
+  const handleFinish = React.useCallback(
+    (reason: "seamless" | "skipped") => {
+      if (finishedRef.current) return;
+      finishedRef.current = true;
+      onFinish(reason);
+    },
+    [onFinish]
+  );
 
-  // Clear pending HTML attribute immediately once overlay mounts and lock body scroll
+  // Schedule stage transitions, keyboard skip, and scroll lock
   React.useEffect(() => {
     delete document.documentElement.dataset.bootIntro;
     const prevOverflow = document.body.style.overflow;
@@ -134,23 +195,45 @@ function BootIntroStage({ onFinish }: { onFinish: () => void }) {
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        triggerExit();
+        handleFinish("skipped");
       }
     };
     window.addEventListener("keydown", handleKeyDown);
 
-    const endTimer = window.setTimeout(triggerExit, TOTAL_DURATION_MS);
-    const safetyTimer = window.setTimeout(triggerExit, SAFETY_TIMEOUT_MS);
+    // Move title down slightly to frame the showcase particle avatar
+    const glideTimer = window.setTimeout(() => {
+      setTitlePose({ x: 0, y: 122, scale: 0.92 });
+    }, 1300);
+
+    // Measure live Hero DOM slots and dock title + avatar seamlessly into place
+    const dockTimer = window.setTimeout(() => {
+      const vw = document.documentElement.clientWidth || window.innerWidth;
+      const vh = window.innerHeight;
+      const targets = measureDockTargets(vw, vh);
+      setTitlePose({ x: targets.titleDx, y: targets.titleDy, scale: 1 });
+      onDockStart();
+    }, DOCK_START_MS);
+
+    const endTimer = window.setTimeout(
+      () => handleFinish("seamless"),
+      TOTAL_DURATION_MS
+    );
+    const safetyTimer = window.setTimeout(
+      () => handleFinish("skipped"),
+      SAFETY_TIMEOUT_MS
+    );
 
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", handleKeyDown);
+      window.clearTimeout(glideTimer);
+      window.clearTimeout(dockTimer);
       window.clearTimeout(endTimer);
       window.clearTimeout(safetyTimer);
     };
-  }, [triggerExit]);
+  }, [handleFinish, onDockStart]);
 
-  // Canvas full-color pixel-dot avatar assembly engine
+  // Canvas full-color pixel-dot avatar gather -> sharpen-in-flight dock into live Hero avatar
   React.useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -168,7 +251,7 @@ function BootIntroStage({ onFinish }: { onFinish: () => void }) {
     const setupAndAnimate = () => {
       if (cancelled) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const width = window.innerWidth;
+      const width = document.documentElement.clientWidth || window.innerWidth;
       const height = window.innerHeight;
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
@@ -176,11 +259,21 @@ function BootIntroStage({ onFinish }: { onFinish: () => void }) {
       canvas.style.height = `${height}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      const { particles, radius, centerX, centerY } = buildAvatarParticles(
+      const { particles, sampleGrid, showDiameter } = buildAvatarParticles(
         img,
         width,
         height
       );
+      const showCx = width / 2;
+      const showCy = height * 0.36;
+      let dockTargets: DockTargets | null = null;
+
+      const srcSize = Math.min(
+        img.naturalWidth || img.width,
+        img.naturalHeight || img.height
+      );
+      const srcX = ((img.naturalWidth || img.width) - srcSize) / 2;
+      const srcY = ((img.naturalHeight || img.height) - srcSize) / 2;
 
       const render = (now: number) => {
         if (cancelled) return;
@@ -189,44 +282,108 @@ function BootIntroStage({ onFinish }: { onFinish: () => void }) {
 
         if (elapsed >= PARTICLE_START_MS) {
           const localElapsed = elapsed - PARTICLE_START_MS;
-          const rawProgress = Math.min(1, localElapsed / PARTICLE_DURATION_MS);
-          const fadeIn = Math.min(1, localElapsed / 260);
+          const gatherRaw = Math.min(1, localElapsed / PARTICLE_GATHER_MS);
+          const fadeIn = Math.min(1, localElapsed / 240);
           const shimmer = localElapsed * 0.008;
 
-          for (let i = 0; i < particles.length; i++) {
-            const p = particles[i];
-            const denom = Math.max(0.01, 1 - p.delay);
-            const t = Math.max(0, Math.min(1, (rawProgress - p.delay) / denom));
-            const inv = 1 - t;
-            const eased = 1 - inv * inv * inv; // Cubic ease-out
-
-            const wave = Math.sin(p.ty * 0.08 + shimmer + p.phase) * inv * 10;
-            const x = p.sx + (p.tx - p.sx) * eased + wave;
-            const y = p.sy + (p.ty - p.sy) * eased;
-            const alpha = fadeIn * (0.35 + 0.65 * eased);
-
-            ctx.globalAlpha = alpha;
-            ctx.fillStyle = p.color;
-            ctx.beginPath();
-            ctx.arc(x, y, p.r * (0.7 + 0.3 * eased), 0, Math.PI * 2);
-            ctx.fill();
+          let dockEased = 0;
+          if (elapsed >= DOCK_START_MS) {
+            if (!dockTargets) {
+              dockTargets = measureDockTargets(width, height);
+            }
+            const dockRaw = Math.min(
+              1,
+              (elapsed - DOCK_START_MS) / DOCK_DURATION_MS
+            );
+            dockEased = easeOutQuart(dockRaw);
           }
 
-          // Subtle crisp hairline ring settling around the assembled circular avatar
-          if (rawProgress > 0.78) {
-            const ringAlpha = Math.min(1, (rawProgress - 0.78) / 0.22);
-            const isDark = document.documentElement.classList.contains("dark");
-            ctx.globalAlpha = ringAlpha * 0.22;
-            ctx.strokeStyle = isDark ? "#f5f5f7" : "#1d1d1f";
-            ctx.lineWidth = 1.25;
+          const targetCx = dockTargets ? dockTargets.avatarCx : showCx;
+          const targetCy = dockTargets ? dockTargets.avatarCy : showCy;
+          const targetDiameter = dockTargets
+            ? dockTargets.avatarDiameter
+            : showDiameter;
+
+          const curCx = showCx + (targetCx - showCx) * dockEased;
+          const curCy = showCy + (targetCy - showCy) * dockEased;
+          const curDiameter =
+            showDiameter + (targetDiameter - showDiameter) * dockEased;
+          const curRadius = curDiameter / 2;
+          const step = curDiameter / sampleGrid;
+
+          // Crossfade from pixel-dots into the crisp avatar image during the second half of docking
+          const sharpenAlpha =
+            dockEased <= 0.35 ? 0 : Math.min(1, (dockEased - 0.35) / 0.55);
+          const particleAlphaScale = 1 - sharpenAlpha * 0.92;
+
+          if (particleAlphaScale > 0.02) {
+            for (let i = 0; i < particles.length; i++) {
+              const p = particles[i];
+              const denom = Math.max(0.01, 1 - p.delay);
+              const t = Math.max(
+                0,
+                Math.min(1, (gatherRaw - p.delay) / denom)
+              );
+              const inv = 1 - t;
+              const eased = 1 - inv * inv * inv;
+
+              const tx = curCx + p.nx * curDiameter;
+              const ty = curCy + p.ny * curDiameter;
+              const wave =
+                Math.sin(ty * 0.08 + shimmer + p.phase) * inv * 9 * (1 - dockEased);
+              const x = p.sx + (tx - p.sx) * eased + wave;
+              const y = p.sy + (ty - p.sy) * eased;
+              const alpha =
+                fadeIn * (0.35 + 0.65 * eased) * particleAlphaScale;
+
+              ctx.globalAlpha = alpha;
+              ctx.fillStyle = p.color;
+              const dotR = Math.max(1.05, step * p.dotScale);
+              ctx.beginPath();
+              ctx.arc(x, y, dotR * (0.72 + 0.28 * eased), 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+
+          // Crisp circular avatar image emerging seamlessly as it lands in the Hero slot
+          if (sharpenAlpha > 0.01) {
+            ctx.save();
+            ctx.globalAlpha = sharpenAlpha;
             ctx.beginPath();
-            ctx.arc(centerX, centerY, radius + 4, 0, Math.PI * 2);
+            ctx.arc(curCx, curCy, curRadius, 0, Math.PI * 2);
+            ctx.closePath();
+            ctx.clip();
+            ctx.drawImage(
+              img,
+              srcX,
+              srcY,
+              srcSize,
+              srcSize,
+              curCx - curRadius,
+              curCy - curRadius,
+              curDiameter,
+              curDiameter
+            );
+            ctx.restore();
+          }
+
+          // Hairline ring matching Hero avatar's ring-1 ring-[var(--border-strong)]
+          if (gatherRaw > 0.78) {
+            const ringAlpha = Math.min(1, (gatherRaw - 0.78) / 0.22);
+            const isDark = document.documentElement.classList.contains("dark");
+            const ringOffset = 4 * (1 - dockEased);
+            ctx.globalAlpha = ringAlpha * (isDark ? 0.18 : 0.14);
+            ctx.strokeStyle = isDark ? "#ffffff" : "#000000";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.arc(curCx, curCy, curRadius + ringOffset, 0, Math.PI * 2);
             ctx.stroke();
           }
+
           ctx.globalAlpha = 1;
         }
 
-        if (elapsed < TOTAL_DURATION_MS + 400) {
+        if (elapsed < TOTAL_DURATION_MS + 250) {
           rafId = window.requestAnimationFrame(render);
         }
       };
@@ -248,6 +405,7 @@ function BootIntroStage({ onFinish }: { onFinish: () => void }) {
 
   const cnChars = Array.from(siteConfig.name);
   const enChars = Array.from(siteConfig.englishName.toUpperCase());
+  const isDocking = phase === "docking";
 
   return (
     <motion.div
@@ -256,22 +414,34 @@ function BootIntroStage({ onFinish }: { onFinish: () => void }) {
       aria-label={`${siteConfig.englishName} site introduction`}
       initial={{ opacity: 1 }}
       animate={{ opacity: 1 }}
-      exit={{ opacity: 0, scale: 1.03 }}
-      transition={{ duration: 0.38, ease: APPLE_EASE }}
-      className="fixed inset-0 z-[100] h-[100svh] overflow-hidden bg-[var(--background)] text-[var(--foreground)] select-none"
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.22, ease: APPLE_EASE }}
+      className="fixed inset-0 z-[100] h-[100svh] overflow-hidden text-[var(--foreground)] select-none"
     >
-      {/* Subtle Apple-calibrated ambient radial glow */}
-      <div
+      {/* Background Curtain — dissolves smoothly during docking so the live homepage emerges underneath */}
+      <motion.div
         aria-hidden="true"
-        className="pointer-events-none absolute -inset-[15%] opacity-80"
-        style={{
-          background:
-            "radial-gradient(ellipse at 50% 44%, color-mix(in srgb, var(--accent) 8%, transparent) 0%, transparent 56%)",
-        }}
-      />
+        initial={{ opacity: 1 }}
+        animate={{ opacity: isDocking ? 0 : 1 }}
+        transition={{ duration: 0.52, delay: isDocking ? 0.08 : 0, ease: APPLE_EASE }}
+        className="pointer-events-none absolute inset-0 bg-[var(--background)]"
+      >
+        <div
+          className="absolute -inset-[15%] opacity-80"
+          style={{
+            background:
+              "radial-gradient(ellipse at 50% 44%, color-mix(in srgb, var(--accent) 8%, transparent) 0%, transparent 56%)",
+          }}
+        />
+      </motion.div>
 
-      {/* Top Chrome */}
-      <div className="relative z-20 mx-auto flex h-16 max-w-[1160px] items-center justify-between px-6 sm:px-10">
+      {/* Top Chrome — fades cleanly as the real Navbar slides in */}
+      <motion.div
+        initial={{ opacity: 1, y: 0 }}
+        animate={{ opacity: isDocking ? 0 : 1, y: isDocking ? -8 : 0 }}
+        transition={{ duration: 0.35, ease: APPLE_EASE }}
+        className="relative z-20 mx-auto flex h-16 max-w-[1160px] items-center justify-between px-6 sm:px-10"
+      >
         <span className="font-sans text-[11px] font-semibold tracking-[0.2em] uppercase text-[var(--foreground)]">
           {siteConfig.englishName}
           <span className="text-[var(--accent)]">.</span>
@@ -281,18 +451,17 @@ function BootIntroStage({ onFinish }: { onFinish: () => void }) {
           <ThemeToggle />
           <button
             type="button"
-            onClick={triggerExit}
+            onClick={() => handleFinish("skipped")}
             className="inline-flex h-8 items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--surface)]/80 px-3.5 font-mono text-[11px] tracking-[0.04em] text-[var(--muted)] backdrop-blur-md transition-colors hover:border-[var(--foreground)]/30 hover:text-[var(--foreground)] cursor-pointer"
           >
             <span>Skip</span>
             <ArrowUpRight className="h-3 w-3" strokeWidth={1.75} />
           </button>
         </div>
-      </div>
+      </motion.div>
 
-      {/* Main Animated Scene */}
+      {/* Shared-Element Stage: Pixel-Dot Avatar Canvas + Exact-Matched Display Name */}
       <div className="pointer-events-none absolute inset-0">
-        {/* Full-color Pixel-Dot Avatar Canvas */}
         <canvas
           ref={canvasRef}
           aria-label={`Dot matrix portrait of ${siteConfig.englishName}`}
@@ -305,7 +474,6 @@ function BootIntroStage({ onFinish }: { onFinish: () => void }) {
           className="absolute inset-0 flex items-center justify-center"
         >
           <div className="relative flex flex-col items-center justify-center">
-            {/* Vertical Bar swinging upright then tipping out */}
             <motion.div
               initial={{ scaleY: 0, rotate: -145, opacity: 0, x: 0 }}
               animate={{
@@ -315,15 +483,14 @@ function BootIntroStage({ onFinish }: { onFinish: () => void }) {
                 opacity: [0, 1, 1, 0],
               }}
               transition={{
-                duration: 0.82,
+                duration: 0.78,
                 times: [0, 0.38, 0.68, 1],
-                delay: 0.16,
+                delay: 0.14,
                 ease: APPLE_EASE,
               }}
               style={{ transformOrigin: "50% 100%" }}
               className="h-11 w-2.5 rounded-full bg-gradient-to-b from-[var(--foreground)] via-[var(--foreground)] to-[var(--accent)]"
             />
-            {/* Center Dot popping in, dropping, then shrinking out */}
             <motion.div
               initial={{ scale: 0, y: -22, opacity: 0 }}
               animate={{
@@ -332,7 +499,7 @@ function BootIntroStage({ onFinish }: { onFinish: () => void }) {
                 opacity: [0, 1, 1, 1, 0],
               }}
               transition={{
-                duration: 0.92,
+                duration: 0.88,
                 times: [0, 0.26, 0.56, 0.78, 1],
                 ease: APPLE_EASE,
               }}
@@ -341,20 +508,18 @@ function BootIntroStage({ onFinish }: { onFinish: () => void }) {
           </div>
         </div>
 
-        {/* Stage 2: 3D Perspective Name Unfold -> Glide Down Below Avatar */}
+        {/* Stage 2 -> Stage 3 Dock: Exact typographic match to HeroSection <h1> */}
         <motion.div
-          initial={{ y: 0, scale: 1 }}
-          animate={{ y: 126, scale: 0.72 }}
+          initial={{ x: 0, y: 0, scale: 1.28 }}
+          animate={{ x: titlePose.x, y: titlePose.y, scale: titlePose.scale }}
           transition={{
-            duration: 0.72,
-            delay: 1.4,
+            duration: isDocking ? DOCK_DURATION_MS / 1000 : 0.68,
             ease: APPLE_EASE,
           }}
           style={{ perspective: 900 }}
-          className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center"
+          className="absolute inset-0 flex items-center justify-center px-6 text-center"
         >
-          {/* Chinese Name in Noto Serif SC */}
-          <div className="flex items-center justify-center gap-3 sm:gap-5">
+          <div className="font-serif text-[56px] font-semibold leading-[1.12] tracking-[0.08em] text-[var(--foreground)] sm:text-[72px]">
             {cnChars.map((char, i) => {
               const centerOffset = (cnChars.length - 1) / 2 - i;
               return (
@@ -362,10 +527,10 @@ function BootIntroStage({ onFinish }: { onFinish: () => void }) {
                   key={`${char}-${i}`}
                   initial={{
                     opacity: 0,
-                    y: 48,
-                    x: centerOffset * 26,
+                    y: 44,
+                    x: centerOffset * 22,
                     rotateX: -92,
-                    rotateZ: i % 2 === 0 ? -16 : 16,
+                    rotateZ: i % 2 === 0 ? -14 : 14,
                     filter: "blur(8px)",
                   }}
                   animate={{
@@ -377,20 +542,31 @@ function BootIntroStage({ onFinish }: { onFinish: () => void }) {
                     filter: "blur(0px)",
                   }}
                   transition={{
-                    duration: 0.65,
-                    delay: 0.66 + i * 0.11,
+                    duration: 0.62,
+                    delay: 0.62 + i * 0.1,
                     ease: APPLE_EASE,
                   }}
-                  className="inline-block font-serif text-[clamp(56px,11vw,112px)] font-semibold leading-none tracking-[0.06em] text-[var(--foreground)]"
+                  className="inline-block"
                 >
                   {char}
                 </motion.span>
               );
             })}
           </div>
+        </motion.div>
 
-          {/* English Wordmark unfolding cleanly underneath */}
-          <div className="mt-4 flex items-center justify-center">
+        {/* Companion English Wordmark — glides underneath during showcase, then hands off to Hero subtitle */}
+        <motion.div
+          initial={{ y: 58, opacity: 1 }}
+          animate={{
+            y: isDocking ? 186 : titlePose.y > 0 ? 182 : 58,
+            opacity: isDocking ? 0 : 1,
+          }}
+          transition={{ duration: isDocking ? 0.32 : 0.68, ease: APPLE_EASE }}
+          style={{ perspective: 900 }}
+          className="absolute inset-0 flex items-center justify-center px-6 text-center"
+        >
+          <div className="flex items-center justify-center">
             {enChars.map((char, i) => {
               const centerOffset = (enChars.length - 1) / 2 - i;
               return (
@@ -398,8 +574,8 @@ function BootIntroStage({ onFinish }: { onFinish: () => void }) {
                   key={`${char}-${i}`}
                   initial={{
                     opacity: 0,
-                    y: 26,
-                    x: centerOffset * 9,
+                    y: 22,
+                    x: centerOffset * 8,
                     rotateX: -85,
                     filter: "blur(5px)",
                   }}
@@ -411,12 +587,12 @@ function BootIntroStage({ onFinish }: { onFinish: () => void }) {
                     filter: "blur(0px)",
                   }}
                   transition={{
-                    duration: 0.52,
-                    delay: 0.84 + i * 0.04,
+                    duration: 0.5,
+                    delay: 0.8 + i * 0.036,
                     ease: APPLE_EASE,
                   }}
-                  className={`inline-block font-sans text-[clamp(14px,2.4vw,22px)] font-medium tracking-[0.26em] text-[var(--muted)] ${
-                    char === " " ? "w-3 sm:w-4" : ""
+                  className={`inline-block font-sans text-[clamp(13px,2vw,18px)] font-medium tracking-[0.26em] text-[var(--muted)] ${
+                    char === " " ? "w-2.5 sm:w-3.5" : ""
                   }`}
                 >
                   {char === " " ? "\u00A0" : char}
@@ -430,8 +606,12 @@ function BootIntroStage({ onFinish }: { onFinish: () => void }) {
       {/* Bottom Corner Colophon */}
       <motion.div
         initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.45, delay: 1.75, ease: APPLE_EASE }}
+        animate={{ opacity: isDocking ? 0 : 1, y: isDocking ? 8 : 0 }}
+        transition={{
+          duration: isDocking ? 0.3 : 0.45,
+          delay: isDocking ? 0 : 1.55,
+          ease: APPLE_EASE,
+        }}
         className="pointer-events-none absolute right-0 bottom-7 left-0 z-20 mx-auto flex max-w-[1160px] items-center justify-between px-6 font-mono text-[10px] tracking-[0.14em] uppercase text-[var(--muted)] sm:px-10"
       >
         <span>ZHANGYI.ONLINE</span>
@@ -439,24 +619,26 @@ function BootIntroStage({ onFinish }: { onFinish: () => void }) {
       </motion.div>
 
       {/* Bottom 2px Linear Progress Bar */}
-      <div
+      <motion.div
         aria-hidden="true"
+        animate={{ opacity: isDocking ? 0 : 1 }}
+        transition={{ duration: 0.35, ease: APPLE_EASE }}
         className="absolute right-0 bottom-0 left-0 z-20 h-[2px] bg-[var(--border)]"
       >
         <motion.div
           initial={{ scaleX: 0 }}
           animate={{ scaleX: 1 }}
-          transition={{ duration: PROGRESS_END_MS / 1000, ease: "linear" }}
+          transition={{ duration: DOCK_START_MS / 1000, ease: "linear" }}
           style={{ transformOrigin: "left" }}
           className="h-full w-full bg-[var(--accent)]"
         />
-      </div>
+      </motion.div>
     </motion.div>
   );
 }
 
 export function BootIntro() {
-  const { active, replayCount } = React.useSyncExternalStore(
+  const { phase, replayCount } = React.useSyncExternalStore(
     subscribeIntro,
     getIntroSnapshot,
     getIntroServerSnapshot
@@ -464,8 +646,13 @@ export function BootIntro() {
 
   return (
     <AnimatePresence>
-      {active && (
-        <BootIntroStage key={`boot-intro-${replayCount}`} onFinish={completeIntro} />
+      {phase !== "done" && (
+        <BootIntroStage
+          key={`boot-intro-${replayCount}`}
+          phase={phase}
+          onDockStart={setIntroDocking}
+          onFinish={completeIntro}
+        />
       )}
     </AnimatePresence>
   );

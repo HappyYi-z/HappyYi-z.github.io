@@ -1,12 +1,17 @@
 export const INTRO_STORAGE_KEY = "yz-boot-intro-seen";
 
+export type IntroPhase = "playing" | "docking" | "done";
+export type IntroExitReason = "none" | "seamless" | "skipped";
+
 export interface IntroSnapshot {
-  active: boolean;
+  phase: IntroPhase;
+  exitReason: IntroExitReason;
   replayCount: number;
 }
 
 const SERVER_SNAPSHOT: IntroSnapshot = {
-  active: false,
+  phase: "done",
+  exitReason: "none",
   replayCount: 0,
 };
 
@@ -51,9 +56,13 @@ function shouldAutoPlay(): boolean {
 function ensureInitialized() {
   if (initialized || typeof window === "undefined") return;
   initialized = true;
-  const active = shouldAutoPlay();
-  currentSnapshot = { active, replayCount: 0 };
-  if (!active) {
+  const shouldPlay = shouldAutoPlay();
+  currentSnapshot = {
+    phase: shouldPlay ? "playing" : "done",
+    exitReason: "none",
+    replayCount: 0,
+  };
+  if (!shouldPlay) {
     clearPendingAttr();
   }
 }
@@ -74,7 +83,17 @@ export function getIntroServerSnapshot(): IntroSnapshot {
   return SERVER_SNAPSHOT;
 }
 
-export function completeIntro() {
+export function setIntroDocking() {
+  ensureInitialized();
+  if (currentSnapshot.phase !== "playing") return;
+  currentSnapshot = {
+    ...currentSnapshot,
+    phase: "docking",
+  };
+  emit();
+}
+
+export function completeIntro(reason: "seamless" | "skipped" = "seamless") {
   ensureInitialized();
   clearPendingAttr();
   try {
@@ -82,9 +101,10 @@ export function completeIntro() {
   } catch {
     // Ignore storage errors in restricted browsing modes
   }
-  if (currentSnapshot.active) {
+  if (currentSnapshot.phase !== "done") {
     currentSnapshot = {
-      active: false,
+      phase: "done",
+      exitReason: reason,
       replayCount: currentSnapshot.replayCount + 1,
     };
     emit();
@@ -99,7 +119,8 @@ export function replayIntro() {
     // Ignore storage errors
   }
   currentSnapshot = {
-    active: true,
+    phase: "playing",
+    exitReason: "none",
     replayCount: currentSnapshot.replayCount + 1,
   };
   emit();

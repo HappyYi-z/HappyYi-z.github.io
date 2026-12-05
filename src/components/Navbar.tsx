@@ -7,10 +7,20 @@ import { usePathname } from "next/navigation";
 import { Menu, X } from "lucide-react";
 import { siteConfig } from "@/config/site";
 import { ThemeToggle } from "./ThemeToggle";
+import {
+  getIntroServerSnapshot,
+  getIntroSnapshot,
+  subscribeIntro,
+} from "@/lib/introStore";
 
 export function Navbar() {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = React.useState(false);
+  const { phase } = React.useSyncExternalStore(
+    subscribeIntro,
+    getIntroSnapshot,
+    getIntroServerSnapshot
+  );
 
   const isActive = (href: string) => {
     if (href === "/") return pathname === "/";
@@ -18,7 +28,13 @@ export function Navbar() {
   };
 
   return (
-    <header className="apple-glass fixed top-0 left-0 right-0 z-50 border-b border-[var(--border)]">
+    <header
+      className={`apple-glass fixed top-0 left-0 right-0 z-50 border-b border-[var(--border)] transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        phase === "playing"
+          ? "pointer-events-none -translate-y-2 opacity-0"
+          : "translate-y-0 opacity-100"
+      }`}
+    >
       <div className="mx-auto flex h-14 max-w-[980px] items-center justify-between px-6">
         <Link
           href="/"
